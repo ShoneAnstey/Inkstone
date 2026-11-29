@@ -38,6 +38,10 @@ choose **More info → Run anyway**.
 - **Print** (`Ctrl+P`)
 - **Recent files** menu, and drag-and-drop one or more PDFs onto the window
 - **Dark mode** for the app interface (View → Dark Mode)
+- **Markdown files** (`.md`, `.markdown`) open too, laid out as pages with
+  headings, tables, code, task lists, links and local images. Everything
+  above works on them (find, print, sign, fill, page surgery). The `.md`
+  file is never overwritten: Save writes a new PDF and the tab switches to it
 
 ### Sign
 - Apply your signature: **Signature ▾ → Place signature on page**, drag to

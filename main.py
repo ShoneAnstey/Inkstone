@@ -13,6 +13,7 @@ from PySide6.QtGui import QIcon
 from PySide6.QtWidgets import QApplication
 
 import single_instance
+from markdown_document import MARKDOWN_EXTENSIONS
 from version import __version__, version_line
 
 # The main window pulls in the PDF engine (PyMuPDF), Pillow and the printing
@@ -35,11 +36,11 @@ def _icon_path() -> str:
     return ""
 
 
-def _is_pdf_file(path: str) -> bool:
-    """True if ``path`` is an existing PDF, by extension or %PDF header sniff."""
+def _is_openable_file(path: str) -> bool:
+    """True if ``path`` is an existing PDF (by extension or %PDF header) or Markdown file."""
     if not os.path.isfile(path):
         return False
-    if path.lower().endswith(".pdf"):
+    if path.lower().endswith((".pdf", *MARKDOWN_EXTENSIONS)):
         return True
     try:
         with open(path, "rb") as handle:
@@ -52,7 +53,7 @@ def serve_window(window, parent=None):
     """Let later launches open their PDFs as new tabs in ``window``."""
 
     def open_from_other_launch(requested: list[str]) -> None:
-        window.open_paths([p for p in requested if _is_pdf_file(p)])
+        window.open_paths([p for p in requested if _is_openable_file(p)])
         window.bring_to_front()
 
     return single_instance.serve(open_from_other_launch, parent=parent)
@@ -69,9 +70,9 @@ def main() -> int:
     app.setApplicationVersion(__version__)
     app.setOrganizationName("XPC")
 
-    # PDFs passed on the command line (e.g. a file association). Files without
-    # a .pdf extension are accepted too if they have a PDF header.
-    paths = [os.path.abspath(arg) for arg in sys.argv[1:] if _is_pdf_file(arg)]
+    # PDFs and Markdown files passed on the command line (e.g. "Open with").
+    # Files without a .pdf extension are accepted too if they have a PDF header.
+    paths = [os.path.abspath(arg) for arg in sys.argv[1:] if _is_openable_file(arg)]
 
     # Already running? Give it the files (it opens each in a new tab and comes
     # to the front) and exit.

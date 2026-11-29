@@ -16,6 +16,8 @@ from typing import Literal
 import fitz  # PyMuPDF
 from PySide6.QtGui import QImage, QPixmap
 
+from markdown_document import is_markdown_path, markdown_file_to_pdf_bytes
+
 
 @dataclass
 class PdfAnnotation:
@@ -53,11 +55,19 @@ class PdfDocument:
         # were rotated, deleted or appended and the result hasn't been saved.
         # Nothing touches the file until save() / save_with_annotations().
         self._modified = False
+        # False when ``path`` isn't a PDF but a source Inkstone rendered into
+        # one in memory (Markdown). Such a document can only be saved to a new
+        # .pdf: writing over ``path`` would replace the user's text with PDF.
+        self._saves_in_place = True
 
     # ----- lifecycle ---------------------------------------------------------
     def load(self, path: str) -> None:
         self.close()
-        self._doc = fitz.open(path)
+        if is_markdown_path(path):
+            self._doc = fitz.open(stream=markdown_file_to_pdf_bytes(path), filetype="pdf")
+            self._saves_in_place = False
+        else:
+            self._doc = fitz.open(path)
         self.path = path
 
     def close(self) -> None:
@@ -66,6 +76,7 @@ class PdfDocument:
             self._doc = None
         self.path = None
         self._modified = False
+        self._saves_in_place = True
         self._thumb_cache.clear()
 
     @property
@@ -76,6 +87,11 @@ class PdfDocument:
     def modified(self) -> bool:
         """True if page changes (rotate / delete / append) are waiting to be saved."""
         return self._modified
+
+    @property
+    def saves_in_place(self) -> bool:
+        """False if the source isn't a PDF (e.g. Markdown): save to a new .pdf instead."""
+        return self._saves_in_place
 
     @property
     def structure_version(self) -> int:
@@ -185,6 +201,16 @@ class PdfDocument:
 
         target = os.path.abspath(target_path)
         is_open_doc = target == os.path.abspath(self.path)
+        if not self._saves_in_place:
+            if is_open_doc:
+                raise ValueError(
+                    f"{os.path.basename(self.path)} isn't a PDF and can't be "
+                    "overwritten; save it as a new PDF instead"
+                )
+            # There is no PDF on disk to copy and append to: write the
+            # rendered document out whole.
+            self._save_rewritten(target, annotations, zoom, is_open_doc=False)
+            return
         if self._modified:
             self._save_rewritten(target, annotations, zoom, is_open_doc)
             return
@@ -293,6 +319,10 @@ class PdfDocument:
         if self.path is None:
             raise RuntimeError("No document open")
         if os.path.abspath(target_path) == os.path.abspath(self.path):
+            return
+        if not self._saves_in_place:
+            # The file on disk isn't the PDF; write the rendered one.
+            self.save_with_annotations(target_path, [], 1.0)
             return
         shutil.copyfile(self.path, target_path)
 

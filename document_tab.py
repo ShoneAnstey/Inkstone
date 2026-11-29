@@ -46,6 +46,9 @@ class DocumentTab(QWidget):
     # Emitted when the page set changes (e.g. a page is deleted) so the sidebar
     # can rebuild its thumbnails and outline.
     structure_changed = Signal()
+    # Emitted with the new path when the tab switches files (a Markdown tab
+    # saved as a PDF becomes that PDF).
+    path_changed = Signal(str)
 
     def __init__(self, path: str) -> None:
         super().__init__()
@@ -1076,6 +1079,8 @@ class DocumentTab(QWidget):
             return False
         if not self.modified:
             return True
+        if not self.doc.saves_in_place:
+            return self._save_as_new_pdf(sig_path)
 
         annotations: list[PdfAnnotation] = []
         if self.has_annotations:
@@ -1129,6 +1134,55 @@ class DocumentTab(QWidget):
             return False
 
         return True
+
+    def _save_as_new_pdf(self, sig_path: str | None) -> bool:
+        """Save a document whose source isn't a PDF (Markdown) to a new .pdf.
+
+        The source file is never overwritten. On success the tab switches to
+        the saved PDF, so what was placed is now part of the open document.
+        """
+        stem = os.path.splitext(self.title)[0]
+        start_dir = os.path.dirname(self.path) if self.path else os.path.expanduser("~")
+        target, _ = QFileDialog.getSaveFileName(
+            self, "Save as PDF", os.path.join(start_dir, f"{stem}.pdf"), "PDF files (*.pdf)",
+        )
+        if not target:
+            return False
+        if not target.lower().endswith(".pdf"):
+            target += ".pdf"
+        if not self.save_as(target, sig_path):
+            return False
+        return self.reopen_as(target)
+
+    def reopen_as(self, path: str) -> bool:
+        """Replace this tab's document with the file at ``path``, dropping overlays."""
+        try:
+            self.doc.load(path)
+        except Exception as exc:  # noqa: BLE001
+            QMessageBox.critical(
+                self, "Open failed", f"Saved, but could not reopen the PDF:\n{exc}"
+            )
+            return False
+        self.path = path
+        self._clear_matches()
+        for item in self._overlay_items():
+            self.scene.removeItem(item)
+        self._signature = None
+        self._texts.clear()
+        self._highlights.clear()
+        self._undo_stack.clear()
+        self.render_all_pages(preserve_scroll=True)
+        self.path_changed.emit(path)
+        self._after_page_change()
+        return True
+
+    def _overlay_items(self) -> list[QGraphicsItem]:
+        items: list[QGraphicsItem] = []
+        if self._signature is not None:
+            items.append(self._signature)
+        items.extend(self._texts)
+        items.extend(self._highlights)
+        return items
 
     def print_to(self, printer) -> None:
         """Render every page onto ``printer`` (a configured QPrinter)."""

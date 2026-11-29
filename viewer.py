@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
 
 import config
 from document_tab import DocumentTab
+from markdown_document import MARKDOWN_EXTENSIONS, MARKDOWN_GLOBS
 from sidebar import Sidebar
 from signature_processing import prepare_signature
 from start_page import StartPage
@@ -40,6 +41,9 @@ from version import build_metadata, version_string
 
 IMAGE_FILTER = "Images (*.png *.jpg *.jpeg *.bmp)"
 PDF_FILTER = "PDF files (*.pdf)"
+OPEN_FILTER = f"Documents (*.pdf {MARKDOWN_GLOBS});;{PDF_FILTER};;Markdown ({MARKDOWN_GLOBS})"
+# What the open dialog and drag-and-drop accept.
+OPENABLE_EXTENSIONS = (".pdf", *MARKDOWN_EXTENSIONS)
 
 # A compact dark theme for the app chrome. PDF pages keep their own (usually
 # white) background; only the surrounding UI is darkened.
@@ -559,7 +563,7 @@ class MainWindow(QMainWindow):
     # ----- document handling -------------------------------------------------
     def open_dialog(self) -> None:
         start_dir = config.get_last_dir() or os.path.expanduser("~")
-        path, _ = QFileDialog.getOpenFileName(self, "Open PDF", start_dir, PDF_FILTER)
+        path, _ = QFileDialog.getOpenFileName(self, "Open", start_dir, OPEN_FILTER)
         if path:
             self.open_path(path)
 
@@ -589,7 +593,9 @@ class MainWindow(QMainWindow):
         try:
             tab = DocumentTab(path)
         except Exception as exc:  # noqa: BLE001 - surface any load error
-            QMessageBox.critical(self, "Open failed", f"Could not open PDF:\n{exc}")
+            QMessageBox.critical(
+                self, "Open failed", f"Could not open {os.path.basename(path)}:\n{exc}"
+            )
             # A recent entry whose file vanished is dead weight — drop it
             # everywhere rather than keep offering it.
             if not os.path.exists(path):
@@ -599,6 +605,7 @@ class MainWindow(QMainWindow):
         tab.changed.connect(self._update_status)
         tab.structure_changed.connect(self._refresh_sidebar)
         tab.changed.connect(self._sync_sidebar_highlight)
+        tab.path_changed.connect(lambda new_path, t=tab: self._on_tab_path_changed(t, new_path))
         config.set_last_dir(os.path.dirname(path))
         config.add_recent_file(path)
         self._refresh_recent_ui()
@@ -607,6 +614,16 @@ class MainWindow(QMainWindow):
         # Making the new tab current fires currentChanged -> _on_tab_changed,
         # which updates the status bar and rebuilds the sidebar exactly once.
         self.tabs.setCurrentIndex(index)
+
+    def _on_tab_path_changed(self, tab: DocumentTab, path: str) -> None:
+        """A tab now shows a different file (a Markdown tab saved as a PDF)."""
+        index = self.tabs.indexOf(tab)
+        if index >= 0:
+            self.tabs.setTabToolTip(index, path)
+        config.set_last_dir(os.path.dirname(path))
+        config.add_recent_file(path)
+        self._refresh_recent_ui()
+        self._update_status()
 
     def close_tab(self, index: int) -> None:
         if index < 0:
@@ -876,14 +893,14 @@ class MainWindow(QMainWindow):
     def dragEnterEvent(self, event) -> None:
         if event.mimeData().hasUrls():
             for url in event.mimeData().urls():
-                if url.toLocalFile().lower().endswith(".pdf"):
+                if url.toLocalFile().lower().endswith(OPENABLE_EXTENSIONS):
                     event.acceptProposedAction()
                     return
         event.ignore()
 
     def dropEvent(self, event) -> None:
-        # Open every dropped PDF in its own tab.
+        # Open every dropped PDF or Markdown file in its own tab.
         for url in event.mimeData().urls():
             path = url.toLocalFile()
-            if path.lower().endswith(".pdf"):
+            if path.lower().endswith(OPENABLE_EXTENSIONS):
                 self.open_path(path)
