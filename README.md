@@ -7,7 +7,8 @@
 A simple, lightweight tabbed PDF reader for Windows and Linux that does more than
 read: sign, fill, search, print, and reorganize pages — without the bloat,
 subscriptions, or cloud uploads of commercial PDF software. Built to get away from
-paid PDF suites for everyday reading, signing, and light editing.
+paid PDF suites for everyday reading, signing, and light editing. It opens
+Markdown files too, laid out as pages you can read, sign, and save as PDF.
 
 ## Download
 
@@ -98,7 +99,7 @@ First use:
 1. **Signature ▾ → Signature setup...** → pick your signature image (remembered
    after this). No signature file? Sign a blank sheet of paper, take a photo, and
    pick that — the paper background is removed for you.
-2. **Open** a PDF (or drag one onto the window).
+2. **Open** a PDF or Markdown file (or drag one onto the window).
 3. **Signature ▾ → Place signature on page**, position/resize/rotate it, then save.
 
 ### Shortcuts
@@ -163,6 +164,7 @@ It builds in `%LOCALAPPDATA%\Inkstone-build` (safe to delete) and produces:
 - `viewer.py` — main window: tab host, toolbar, menus, sidebar, dark mode, navigation
 - `document_tab.py` — one open PDF per tab: render, navigate, zoom, sign, text, find, page surgery
 - `pdf_document.py` — PyMuPDF wrapper: render pages, thumbnails, outline, pending page changes, stamp/save, extract pages
+- `markdown_document.py` — lays a Markdown file out as PDF pages in memory (Qt's Markdown engine)
 - `sidebar.py` — page thumbnails + outline navigation panel
 - `signature_item.py` — draggable / resizable / rotatable signature overlay
 - `text_item.py` — draggable typewriter text overlay
