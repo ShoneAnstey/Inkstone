@@ -8,7 +8,7 @@ import fitz
 import pytest
 from PIL import Image
 
-from pdf_document import PdfAnnotation, PdfDocument
+from pdf_document import PdfAnnotation, PdfDocument, PdfPasswordError
 
 
 def make_pdf(path: str, pages: int = 3, text: str = "Hello world") -> None:
@@ -50,6 +50,111 @@ def test_search_page(doc):
     assert doc.search_page(0, "page 1")
     assert not doc.search_page(0, "page 2")
     assert doc.search_page(0, "") == []
+
+
+# ----- password-protected PDFs --------------------------------------------------
+def test_locked_pdf_is_never_exposed_as_an_open_document(encrypted_pdf):
+    path, user, _ = encrypted_pdf
+    doc = PdfDocument()
+    for attempt in (None, "", user.strip()):
+        with pytest.raises(PdfPasswordError):
+            doc.load(path, password=attempt)
+        assert not doc.is_open and doc.path is None and not doc.password_protected
+    doc.load(path, password=user)
+    try:
+        assert doc.password_protected and doc.outline() == [(1, "Opening", 0)]
+        assert doc.search_page(0, "Protected page 1")
+        assert not doc.render_page(0, 1.0).isNull()
+        assert not doc.render_thumbnail(1).isNull()
+    finally:
+        doc.close()
+    assert not doc.password_protected
+    with pytest.raises(PdfPasswordError):
+        doc.load(path)
+
+
+def test_owner_only_encryption_needs_no_prompt_and_survives_a_rewrite(tmp_path):
+    path = str(tmp_path / "open.pdf")
+    with fitz.open() as source:
+        source.new_page().insert_text((72, 72), "Readable")
+        source.save(path, encryption=fitz.PDF_ENCRYPT_AES_256, owner_pw="owner", user_pw="")
+    doc = PdfDocument()
+    doc.load(path)
+    try:
+        assert not doc.password_protected and doc.search_page(0, "Readable")
+        doc.rotate_page(0, 90)
+        doc.save()
+    finally:
+        doc.close()
+    with fitz.open(path) as check:
+        assert not check.is_encrypted and check.authenticate("owner") == 4
+        assert check[0].rotation == 90 and "Readable" in check[0].get_text()
+
+
+@pytest.mark.parametrize("rewrite", [False, True])
+def test_encrypted_save_and_save_as_keep_passwords_and_edits(encrypted_pdf, tmp_path, rewrite):
+    path, user, owner = encrypted_pdf
+    copy = str(tmp_path / "copy.pdf")
+    before = open(path, "rb").read()
+    doc = PdfDocument()
+    doc.load(path, password=owner)
+    note = PdfAnnotation(0, (72, 150, 240, 200), "text", text="NOTE")
+    try:
+        if rewrite:
+            doc.delete_page(1)
+        doc.save_with_annotations(copy, [note], 1.0)
+        assert open(path, "rb").read() == before and not doc.search_page(0, "NOTE")
+        doc.save_with_annotations(path, [note], 1.0)
+        assert not doc.modified and doc.search_page(0, "NOTE")
+    finally:
+        doc.close()
+    for output in (path, copy):
+        for password in (user, owner):
+            with fitz.open(output) as check:
+                assert check.is_encrypted and check.authenticate(password)
+                assert "256-bit AES" in check.metadata["encryption"]
+                assert check.page_count == (1 if rewrite else 2)
+                assert "Protected page 1" in check[0].get_text() and "NOTE" in check[0].get_text()
+                assert check.get_toc() == [[1, "Opening", 1]]
+
+
+def test_encrypted_save_failure_restores_unlocked_edits(encrypted_pdf, monkeypatch):
+    path, user, _ = encrypted_pdf
+    doc = PdfDocument()
+    doc.load(path, password=user)
+
+    def refuse(src, dst):
+        raise PermissionError("Access denied")
+
+    try:
+        doc.delete_page(0)
+        with monkeypatch.context() as patch:
+            patch.setattr("pdf_document.os.replace", refuse)
+            with pytest.raises(PermissionError):
+                doc.save()
+        assert doc.modified and doc.search_page(0, "Protected page 2")
+        doc.save()
+        assert not doc.modified and doc.search_page(0, "Protected page 2")
+    finally:
+        doc.close()
+    with fitz.open(path) as check:
+        assert check.is_encrypted and check.authenticate(user)
+        assert check.page_count == 1
+
+
+def test_extracted_page_keeps_password_protection(encrypted_pdf, tmp_path):
+    path, user, owner = encrypted_pdf
+    target = str(tmp_path / "single.pdf")
+    doc = PdfDocument()
+    doc.load(path, password=owner)
+    try:
+        doc.extract_pages(target, [1])
+        assert doc.page_count == 2 and not doc.modified
+    finally:
+        doc.close()
+    with fitz.open(target) as check:
+        assert check.is_encrypted and check.authenticate(user)
+        assert check.page_count == 1 and "Protected page 2" in check[0].get_text()
 
 
 # ----- page surgery ------------------------------------------------------------

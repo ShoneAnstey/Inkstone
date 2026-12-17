@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
     QGraphicsScene,
     QGraphicsView,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QMenu,
@@ -25,7 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 import config
-from pdf_document import PdfDocument, PdfAnnotation
+from pdf_document import PdfAnnotation, PdfDocument, PdfPasswordError
 from highlight_item import HighlightItem
 from signature_item import SignatureItem
 from text_item import TextItem
@@ -35,8 +36,42 @@ ZOOM_STEP = 1.25
 # zooms are computed from maximumViewportSize() (which ignores scrollbars) so
 # they stay stable when a fit toggles a scrollbar on or off.
 FIT_MARGIN = 24.0
-PAGE_GAP = 12.0  # scene-pixel gap between stacked pages
+PAGE_GAP = 16.0  # scene-pixel gap between stacked pages
+# Colours behind and around the pages: (canvas, page border), light then dark.
+CANVAS_COLORS = {False: ("#E8EBEF", "#CDD2D9"), True: ("#191C21", "#40454D")}
 SEARCH_CHUNK_PAGES = 50  # pages searched per event-loop slice (keeps UI responsive)
+
+
+class PasswordCancelled(Exception):
+    """The user dismissed the password prompt."""
+
+
+def _with_pdf_password(
+    parent: QWidget | None,
+    path: str,
+    operation: Callable[[str, str | None], None],
+    *,
+    notice: str = "",
+) -> None:
+    """Try without a password first, then ask only if the PDF is locked."""
+    password = None
+    while True:
+        try:
+            operation(path, password)
+            return
+        except PdfPasswordError:
+            filename = os.path.basename(path)
+            if password is None:
+                prompt = f"Enter the password for “{filename}”."
+            else:
+                prompt = f"Incorrect password for “{filename}”. Try again."
+            if notice:
+                prompt += f"\n\n{notice}"
+            password, ok = QInputDialog.getText(
+                parent, "Password required", prompt, QLineEdit.EchoMode.Password
+            )
+            if not ok:
+                raise PasswordCancelled from None
 
 
 class DocumentTab(QWidget):
@@ -50,9 +85,10 @@ class DocumentTab(QWidget):
     # saved as a PDF becomes that PDF).
     path_changed = Signal(str)
 
-    def __init__(self, path: str) -> None:
+    def __init__(self, path: str, *, dialog_parent: QWidget | None = None) -> None:
         super().__init__()
         self.doc = PdfDocument()
+        _with_pdf_password(dialog_parent, path, self.doc.load)
         self.path = path
         # Zoom mode/level are remembered app-wide across sessions. Fit modes are
         # recomputed for this window once the viewport has a real size (see
@@ -103,7 +139,8 @@ class DocumentTab(QWidget):
 
         self.scene = QGraphicsScene(self)
         self.view = QGraphicsView(self.scene)
-        self.view.setBackgroundBrush(Qt.darkGray)
+        self._dark = config.get_dark_mode()
+        self.view.setBackgroundBrush(QColor(CANVAS_COLORS[self._dark][0]))
         self.view.setDragMode(QGraphicsView.ScrollHandDrag)
         self.view.setAlignment(Qt.AlignHCenter | Qt.AlignTop)
         self.view.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
@@ -127,7 +164,6 @@ class DocumentTab(QWidget):
         layout.addWidget(self._build_find_bar())
         layout.addWidget(self.view)
 
-        self.doc.load(path)
         # The first layout runs from showEvent -> _apply_zoom_mode once the
         # viewport has a real size; rendering here at the stored zoom would
         # just be thrown away by the initial fit.
@@ -323,6 +359,20 @@ class DocumentTab(QWidget):
     def title(self) -> str:
         return os.path.basename(self.path) if self.path else "Untitled"
 
+    def _page_pen(self) -> QPen:
+        """A hairline around each page so white paper has an edge on a pale canvas."""
+        pen = QPen(QColor(CANVAS_COLORS[self._dark][1]), 1)
+        pen.setCosmetic(True)
+        return pen
+
+    def apply_theme(self, dark: bool) -> None:
+        """Recolour the canvas and page borders for light or dark mode."""
+        self._dark = dark
+        self.view.setBackgroundBrush(QColor(CANVAS_COLORS[dark][0]))
+        pen = self._page_pen()
+        for bg in self._page_bgs:
+            bg.setPen(pen)
+
     def status_text(self) -> str:
         if self.doc.is_open:
             return (
@@ -409,7 +459,7 @@ class DocumentTab(QWidget):
 
         # Stack pages top-to-bottom, each centred horizontally on the widest page.
         max_width = max((w for w, _ in sizes), default=0.0)
-        page_pen = QPen(QColor(0, 0, 0, 0))  # invisible border (no Qt.NoPen enum)
+        page_pen = self._page_pen()
         page_brush = QBrush(QColor(255, 255, 255))
         y = 0.0
         for w, h in sizes:
@@ -715,8 +765,15 @@ class DocumentTab(QWidget):
         """Append all pages of another PDF. Written to disk on save."""
         if not self.doc.is_open:
             return False
+        notice = (
+            "Appended pages will use the open document's password."
+            if self.doc.password_protected
+            else "Appended pages will be saved without a password."
+        )
         try:
-            self.doc.append_pdf(source_path)
+            _with_pdf_password(self, source_path, self.doc.append_pdf, notice=notice)
+        except PasswordCancelled:
+            return False
         except Exception as exc:  # noqa: BLE001
             QMessageBox.critical(self, "Append failed", f"Could not append PDF:\n{exc}")
             return False
@@ -1157,7 +1214,9 @@ class DocumentTab(QWidget):
     def reopen_as(self, path: str) -> bool:
         """Replace this tab's document with the file at ``path``, dropping overlays."""
         try:
-            self.doc.load(path)
+            _with_pdf_password(self, path, self.doc.load)
+        except PasswordCancelled:
+            return False
         except Exception as exc:  # noqa: BLE001
             QMessageBox.critical(
                 self, "Open failed", f"Saved, but could not reopen the PDF:\n{exc}"

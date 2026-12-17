@@ -19,6 +19,27 @@ from PySide6.QtGui import QImage, QPixmap
 from markdown_document import is_markdown_path, markdown_file_to_pdf_bytes
 
 
+class PdfPasswordError(ValueError):
+    """The PDF needs a password or the supplied password was rejected."""
+
+
+def _open_pdf(source: str | bytes, password: str | None) -> fitz.Document:
+    """Open a file or a save snapshot, returning only a usable document."""
+    doc = fitz.open(stream=source, filetype="pdf") if isinstance(source, bytes) else fitz.open(source)
+    try:
+        # Check the lock only on a fresh handle. Querying needs_pass again
+        # after authentication can invalidate the decryption key in MuPDF.
+        if doc.is_encrypted:
+            if password is None:
+                raise PdfPasswordError("This PDF requires a password.")
+            if not doc.authenticate(password):
+                raise PdfPasswordError("Incorrect PDF password.")
+        return doc
+    except Exception:
+        doc.close()
+        raise
+
+
 @dataclass
 class PdfAnnotation:
     """A user-placed annotation to be stamped onto a page."""
@@ -44,6 +65,8 @@ class PdfDocument:
 
     def __init__(self) -> None:
         self._doc: fitz.Document | None = None
+        # Reopen protected files and snapshots for this tab only.
+        self._password: str | None = None
         self.path: str | None = None
         # Cache of rendered thumbnails keyed by (page_index, max_px). Rasterizing a
         # page is expensive, so the sidebar reuses these across tab switches.
@@ -61,16 +84,23 @@ class PdfDocument:
         self._saves_in_place = True
 
     # ----- lifecycle ---------------------------------------------------------
-    def load(self, path: str) -> None:
-        self.close()
-        if is_markdown_path(path):
-            self._doc = fitz.open(stream=markdown_file_to_pdf_bytes(path), filetype="pdf")
-            self._saves_in_place = False
+    def load(self, path: str, password: str | None = None) -> None:
+        """Open a document, raising PdfPasswordError if a password is needed or incorrect."""
+        # A failed or cancelled password prompt must leave any live tab intact.
+        markdown = is_markdown_path(path)
+        if markdown:
+            doc = fitz.open(stream=markdown_file_to_pdf_bytes(path), filetype="pdf")
         else:
-            self._doc = fitz.open(path)
+            doc = _open_pdf(path, password)
+        self.close()
+        self._doc = doc
+        self._saves_in_place = not markdown
+        if password is not None and doc.metadata.get("encryption"):
+            self._password = password
         self.path = path
 
     def close(self) -> None:
+        self._password = None
         if self._doc is not None:
             self._doc.close()
             self._doc = None
@@ -82,6 +112,11 @@ class PdfDocument:
     @property
     def is_open(self) -> bool:
         return self._doc is not None
+
+    @property
+    def password_protected(self) -> bool:
+        """Whether opening this document required a password."""
+        return self._password is not None
 
     @property
     def modified(self) -> bool:
@@ -211,11 +246,12 @@ class PdfDocument:
             # rendered document out whole.
             self._save_rewritten(target, annotations, zoom, is_open_doc=False)
             return
-        if self._modified:
+        if self._modified or (annotations and self.password_protected and not self._doc.can_save_incrementally()):
             self._save_rewritten(target, annotations, zoom, is_open_doc)
             return
-        if is_open_doc and not annotations:
-            return  # nothing has changed since the file was read
+        if not annotations:
+            self.copy_to(target)
+            return
 
         # No page changes pending, so the file on disk is still the document:
         # append the annotations to a copy of it as an incremental update,
@@ -227,16 +263,13 @@ class PdfDocument:
 
         try:
             shutil.copyfile(self.path, target_save)
-            work = fitz.open(target_save)
-            try:
+            with _open_pdf(target_save, self._password) as work:
                 self._apply_annotations_to_work(work, annotations, zoom)
                 work.save(
                     target_save,
                     incremental=True,
                     encryption=fitz.PDF_ENCRYPT_KEEP,
                 )
-            finally:
-                work.close()
         except Exception:
             if is_open_doc and os.path.exists(target_save):
                 os.remove(target_save)
@@ -255,23 +288,20 @@ class PdfDocument:
     def _save_rewritten(
         self, target: str, annotations: list[PdfAnnotation], zoom: float, is_open_doc: bool
     ) -> None:
-        """Full rewrite, for when pages were rotated / deleted / appended in memory."""
+        """Full rewrite for page changes or when incremental saving is unavailable."""
         if self._doc is None:
             raise RuntimeError("No document open")
         # Snapshot the in-memory document and work on a copy of that: a failure
         # part-way (unreadable signature image, disk full) leaves the open
         # document exactly as it was, and the snapshot can restore it if the
         # final swap is refused.
-        snapshot = self._doc.tobytes()
+        snapshot = self._doc.tobytes(encryption=fitz.PDF_ENCRYPT_KEEP)
         tmp_path = self._temp_beside(target)
         try:
-            work = fitz.open(stream=snapshot, filetype="pdf")
-            try:
+            with _open_pdf(snapshot, self._password) as work:
                 self._apply_annotations_to_work(work, annotations, zoom)
                 # garbage=4 drops the objects of deleted pages so the file shrinks.
-                work.save(tmp_path, garbage=4, deflate=True)
-            finally:
-                work.close()
+                work.save(tmp_path, garbage=4, deflate=True, encryption=fitz.PDF_ENCRYPT_KEEP)
         except Exception:
             if os.path.exists(tmp_path):
                 os.remove(tmp_path)
@@ -303,15 +333,12 @@ class PdfDocument:
         try:
             os.replace(tmp_path, target)
         except Exception:
-            if fallback is not None:
-                self._doc = fitz.open(stream=fallback, filetype="pdf")
-            else:
-                self._doc = fitz.open(target)
+            self._doc = _open_pdf(fallback if fallback is not None else target, self._password)
             raise
         finally:
             if os.path.exists(tmp_path):
                 os.remove(tmp_path)
-        self._doc = fitz.open(target)
+        self._doc = _open_pdf(target, self._password)
         self.path = target
 
     def copy_to(self, target_path: str) -> None:
@@ -375,15 +402,20 @@ class PdfDocument:
             raise RuntimeError("No document open")
         if not page_indices:
             raise ValueError("No pages selected to extract")
-        out = fitz.open()
-        try:
+        for idx in page_indices:
+            if not (0 <= idx < self._doc.page_count):
+                raise IndexError(f"Page {idx} out of range")
+        if self.password_protected:
+            # Selecting from an encrypted copy retains both original passwords.
+            snapshot = self._doc.tobytes(encryption=fitz.PDF_ENCRYPT_KEEP)
+            with _open_pdf(snapshot, self._password) as out:
+                out.select(page_indices)
+                out.save(target_path, garbage=4, deflate=True, encryption=fitz.PDF_ENCRYPT_KEEP)
+            return
+        with fitz.open() as out:
             for idx in page_indices:
-                if not (0 <= idx < self._doc.page_count):
-                    raise IndexError(f"Page {idx} out of range")
                 out.insert_pdf(self._doc, from_page=idx, to_page=idx)
             out.save(target_path, garbage=4, deflate=True)
-        finally:
-            out.close()
 
     def delete_page(self, index: int) -> None:
         """Delete page ``index``. The last remaining page cannot be deleted.
@@ -412,19 +444,14 @@ class PdfDocument:
         page.set_rotation((page.rotation + delta_deg) % 360)
         self._pages_changed()
 
-    def append_pdf(self, source_path: str) -> None:
+    def append_pdf(self, source_path: str, password: str | None = None) -> None:
         """Append every page of ``source_path`` to the end (in memory until saved)."""
         if self._doc is None or self.path is None:
             raise RuntimeError("No document open")
         if os.path.abspath(source_path) == os.path.abspath(self.path):
             raise ValueError("Cannot append a document to itself")
-        src = fitz.open(source_path)
-        try:
-            if src.needs_pass:
-                raise ValueError("The PDF to append is password-protected")
+        with _open_pdf(source_path, password) as src:
             self._doc.insert_pdf(src)
-        finally:
-            src.close()
         self._pages_changed()
 
     def _pages_changed(self) -> None:

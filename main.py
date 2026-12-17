@@ -53,8 +53,8 @@ def serve_window(window, parent=None):
     """Let later launches open their PDFs as new tabs in ``window``."""
 
     def open_from_other_launch(requested: list[str]) -> None:
-        window.open_paths([p for p in requested if _is_openable_file(p)])
         window.bring_to_front()
+        window.open_paths([p for p in requested if _is_openable_file(p)])
 
     return single_instance.serve(open_from_other_launch, parent=parent)
 

@@ -10,7 +10,8 @@ import uuid
 
 import fitz
 import pytest
-from PySide6.QtWidgets import QApplication
+from PySide6.QtCore import QTimer
+from PySide6.QtWidgets import QApplication, QInputDialog, QLineEdit, QMessageBox
 
 import single_instance
 
@@ -129,6 +130,49 @@ def test_second_launch_opens_its_pdfs_as_tabs_in_the_running_window(user, tmp_pa
         server.close()
         for i in range(window.tabs.count()):
             window.tabs.widget(i).close_document()
+        window.deleteLater()
+
+
+def test_second_launch_can_prompt_after_the_sender_exits(user, encrypted_pdf):
+    import main
+    from viewer import MainWindow
+
+    path, password, _ = encrypted_pdf
+    window = MainWindow()
+    window.showMinimized()
+    server = main.serve_window(window)
+    prompts = []
+    errors = []
+
+    def answer_dialog():
+        dialog = QApplication.activeModalWidget()
+        if isinstance(dialog, QInputDialog):
+            if prompts:
+                errors.append("Unexpected second password prompt")
+                dialog.reject()
+                return
+            prompts.append((dialog.textEchoMode(), window.isMinimized()))
+            dialog.setTextValue(password)
+            dialog.accept()
+        elif isinstance(dialog, QMessageBox):
+            errors.append(dialog.text())
+            dialog.reject()
+
+    # Exercise a real modal event loop: the sending process disconnects
+    # while the receiving window is still waiting for the password.
+    timer = QTimer()
+    timer.timeout.connect(answer_dialog)
+    timer.start(100)
+    try:
+        proc = launch(path)
+        assert spin_until(lambda: window.tabs.count() == 1 or bool(errors))
+        assert proc.wait(timeout=10) == 0
+        assert not errors and prompts == [(QLineEdit.EchoMode.Password, False)]
+        assert window.current_tab().doc.search_page(0, "Protected")
+    finally:
+        timer.stop()
+        server.close()
+        window.close()
         window.deleteLater()
 
 

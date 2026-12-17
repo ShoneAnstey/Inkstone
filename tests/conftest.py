@@ -17,6 +17,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 # Make the application modules importable when pytest runs from anywhere.
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import fitz
 import pytest
 from PySide6.QtCore import QSettings, QStandardPaths
 from PySide6.QtWidgets import QApplication
@@ -31,3 +32,16 @@ def qt_app():
     QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope, settings_dir)
     app = QApplication.instance() or QApplication([])
     yield app
+
+
+@pytest.fixture
+def encrypted_pdf(tmp_path) -> tuple[str, str, str]:
+    """An AES-256 PDF with distinct user and owner passwords."""
+    path = str(tmp_path / "protected.pdf")
+    user, owner = " read me ", "document owner"
+    with fitz.open() as doc:
+        for i in range(2):
+            doc.new_page().insert_text((72, 72), f"Protected page {i + 1}")
+        doc.set_toc([[1, "Opening", 1]])
+        doc.save(path, encryption=fitz.PDF_ENCRYPT_AES_256, user_pw=user, owner_pw=owner)
+    return path, user, owner

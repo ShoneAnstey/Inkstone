@@ -20,7 +20,7 @@ import os
 import sys
 from collections.abc import Callable
 
-from PySide6.QtCore import QObject
+from PySide6.QtCore import QObject, QTimer
 from PySide6.QtNetwork import QLocalServer, QLocalSocket
 
 CONNECT_TIMEOUT_MS = 150
@@ -118,9 +118,11 @@ def serve(on_open: Callable[[list[str]], None], parent: QObject | None = None) -
             line = bytes(buffer).split(b"\n", 1)[0]
             buffer.clear()
             paths = decode_request(line)
-            if paths is not None:
-                on_open(paths)
             connection.disconnectFromServer()
+            if paths is not None:
+                # Finish the socket callback before a password dialog runs a
+                # nested event loop in which Qt can delete the connection.
+                QTimer.singleShot(0, lambda: on_open(paths))
 
         connection.readyRead.connect(read)
         connection.disconnected.connect(connection.deleteLater)

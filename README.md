@@ -4,15 +4,35 @@
 
 # Inkstone
 
-A simple, lightweight tabbed PDF reader for Windows and Linux that does more than
-read: sign, fill, search, print, and reorganize pages — without the bloat,
-subscriptions, or cloud uploads of commercial PDF software. Built to get away from
-paid PDF suites for everyday reading, signing, and light editing. It opens
-Markdown files too, laid out as pages you can read, sign, and save as PDF.
+**A small, fast PDF reader that signs documents and reads Markdown. Free, offline, no account.**
 
-## Download
+![Inkstone with a signature placed on a PDF](images/screenshots/sign.png)
 
-Grab the latest release — no account, no installer wizard hassle:
+Most PDF software is either a viewer that can't sign or a subscription suite that
+does a hundred things you never asked for. Inkstone sits in between: it opens
+instantly, and the everyday jobs (sign, fill in, highlight, pull out a page) are
+one click away.
+
+- **Sign in under a minute.** Sign a sheet of paper, photograph it with your
+  phone, and Inkstone removes the paper and keeps the ink. Drop the signature on
+  the page, drag it into place, save.
+- **Markdown as clean pages.** Open a `.md` file and read it laid out like a
+  document. Print it, sign it, or save it as a PDF.
+- **Nothing leaves your PC.** Inkstone makes no network connections: no
+  account, no cloud, no telemetry, no update nagging.
+- **Small and quick.** A 50 MB installer; the installed app starts in well
+  under half a second.
+- **Free forever.** Public domain, for Windows and Linux.
+
+## Install
+
+**Windows, with winget:**
+
+```
+winget install ShoneAnstey.Inkstone
+```
+
+**Or download:**
 
 | Platform | Download |
 |----------|----------|
@@ -20,14 +40,46 @@ Grab the latest release — no account, no installer wizard hassle:
 | **Windows portable** (single file, no install; unpacks itself on every launch, so it starts in seconds rather than instantly) | [Inkstone.exe](https://github.com/ShoneAnstey/Inkstone/releases/latest/download/Inkstone.exe) |
 | **Linux** (portable AppImage) | [Inkstone-x86_64.AppImage](https://github.com/ShoneAnstey/Inkstone/releases/latest/download/Inkstone-x86_64.AppImage) |
 
-All versions: [Releases page](https://github.com/ShoneAnstey/Inkstone/releases).
+All versions, and a `.deb` package: [Releases page](https://github.com/ShoneAnstey/Inkstone/releases).
 On Linux, make the AppImage executable first: `chmod +x Inkstone-x86_64.AppImage`.
 
-The binaries are unsigned, so Windows SmartScreen may warn on first launch —
+The default builds are unsigned, so Windows SmartScreen may warn on first launch —
 choose **More info → Run anyway**.
+
+## Sign a PDF
+
+| 1. Photograph your signature | 2. Place it and save |
+|---|---|
+| <img src="images/screenshots/signature-photo.jpg" width="360" alt="A phone photo of a signature on paper" /> | <img src="images/screenshots/sign.png" width="460" alt="The signature on the page with its paper background removed" /> |
+
+1. **Signature ▾ → Signature setup...** and pick the photo. This is needed once;
+   Inkstone remembers it.
+2. **Open** a PDF or Markdown file, or drag one onto the window.
+3. **Signature ▾ → Place signature on page**. Drag it into place, drag the corner
+   to resize, press `R` to rotate, then save.
+
+> This applies a **visual image** of your signature. It is not a cryptographic /
+> digital signature.
+
+## Read Markdown
+
+![A Markdown file shown as a page, with a table, task list and code](images/screenshots/markdown.png)
+
+Headings, tables, code, task lists, links and local images are laid out as pages.
+Find, print, sign and page tools all work. The `.md` file is never overwritten:
+Save writes a new PDF.
+
+## Dark mode
+
+![Inkstone in dark mode](images/screenshots/dark.png)
+
+## Everything it does
 
 ### Read & navigate
 - Open, page through, zoom, and fit-to-width
+- **Password-protected PDFs**, including **AES-256**. Enter the password when
+  prompted. Inkstone keeps it in memory while the tab is open and asks again
+  after you close and reopen the file
 - **Multiple tabs, one window** — every PDF opens in its own tab; drag tabs to
   reorder. Opening a PDF from the file manager while Inkstone is running adds
   a tab to the window you already have (and brings it to the front) instead
@@ -63,7 +115,8 @@ choose **More info → Run anyway**.
 - **Page surgery** — right-click any page to **extract it to a new PDF**,
   **rotate it left/right**, or **delete it** from the document
 - **Append PDF** — File → Append PDF... merges another PDF onto the end of the
-  open document
+  open document. Appended pages use the destination's protection. If the open
+  document has no password, the appended pages won't require one either
 - Nothing above touches the file until you save: annotations and page changes
   alike are pending edits, shown by a dot on the tab
 
@@ -72,15 +125,23 @@ choose **More info → Run anyway**.
   change over the file you opened. The new version is written beside it and
   swapped in whole, so a failed save never leaves a half-written PDF
 - **Save As** (`Ctrl+Shift+S`) writes a copy and leaves the original alone
+- **Save**, **Save As**, and **Extract page** keep the original password
+  protection when you open a PDF with a password
 - Closing a tab or the window with unsaved changes asks **Save / Discard /
   Cancel**
 - If the file is read-only or open in another program, Inkstone says so and
   keeps your changes so you can retry or Save As
 
-> This applies a **visual image** of your signature. It is not a cryptographic /
-> digital signature.
+## Shortcuts
+- Open: `Ctrl+O`  •  Close tab: `Ctrl+W`  •  Save: `Ctrl+S`  •  Save As: `Ctrl+Shift+S`
+- Find: `Ctrl+F`  •  Print: `Ctrl+P`  •  Add text: `Ctrl+T`  •  Highlight: `Ctrl+H`  •  Undo: `Ctrl+Z`  •  Toggle sidebar: `F9`
+- Rotate signature: `R` / `Shift+R`
+- Next / Previous page: `PageDown` / `PageUp`
+- Zoom in / out: `Ctrl++` / `Ctrl+-`, or **Ctrl + mouse wheel**
 
-## Run from source
+## For developers
+
+### Run from source
 
 ```bash
 python -m venv .venv
@@ -95,21 +156,7 @@ Run the tests with:
 .venv/bin/python -m pytest tests/
 ```
 
-First use:
-1. **Signature ▾ → Signature setup...** → pick your signature image (remembered
-   after this). No signature file? Sign a blank sheet of paper, take a photo, and
-   pick that — the paper background is removed for you.
-2. **Open** a PDF or Markdown file (or drag one onto the window).
-3. **Signature ▾ → Place signature on page**, position/resize/rotate it, then save.
-
-### Shortcuts
-- Open: `Ctrl+O`  •  Close tab: `Ctrl+W`  •  Save: `Ctrl+S`  •  Save As: `Ctrl+Shift+S`
-- Find: `Ctrl+F`  •  Print: `Ctrl+P`  •  Add text: `Ctrl+T`  •  Highlight: `Ctrl+H`  •  Undo: `Ctrl+Z`  •  Toggle sidebar: `F9`
-- Rotate signature: `R` / `Shift+R`
-- Next / Previous page: `PageDown` / `PageUp`
-- Zoom in / out: `Ctrl++` / `Ctrl+-`, or **Ctrl + mouse wheel**
-
-## CI builds (GitHub Actions)
+### CI builds (GitHub Actions)
 
 PyInstaller cannot cross-compile, so each binary is built on its own OS via the
 bundled workflow (`.github/workflows/build-pdf.yml`). Pushing a `v*` tag builds
@@ -123,16 +170,16 @@ artifacts without a release:
 | `Inkstone-windows-portable` | `Inkstone.exe` — portable, no install |
 | `Inkstone-linux` | `Inkstone-x86_64.AppImage` — portable |
 
-## Building locally
+### Building locally
 
-### Linux AppImage
+#### Linux AppImage
 ```bash
 bash packaging/build_appimage.sh
 # -> dist/Inkstone-x86_64.AppImage   (chmod +x, then double-click)
 ```
 Needs internet on first run (downloads `appimagetool`).
 
-### Windows binaries
+#### Windows binaries
 PyInstaller cannot cross-compile, so this runs under Windows Python (3.12+), in
 its own virtual environment:
 
@@ -158,7 +205,27 @@ It builds in `%LOCALAPPDATA%\Inkstone-build` (safe to delete) and produces:
 
 `packaging\build_windows.bat` does the PyInstaller step in place from `cmd`.
 
-## Files
+##### Signing Windows releases
+
+The local PowerShell build can sign the portable executable, the application
+inside the installer, and the finished installer. Use an approved code signing
+certificate with a private key in the current user's Personal store. Put the
+Windows SDK's `signtool.exe` on PATH and supply your certificate thumbprint
+and your provider's RFC 3161 timestamp URL.
+
+```powershell
+Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert | Select-Object Subject, Thumbprint, NotAfter
+.\packaging\build_windows.ps1 -SigningThumbprint $thumbprint -TimestampUrl $timestampUrl
+```
+
+The build checks the signature, signer thumbprint and timestamp before copying
+the results. A signing failure stops the build. Without either parameter the
+build remains unsigned. The GitHub workflow also remains unsigned.
+Keep private keys out of the project. A consistent trusted publisher helps
+[SmartScreen build reputation](https://learn.microsoft.com/en-us/windows/apps/package-and-deploy/smartscreen-reputation),
+but new files can still get warnings.
+
+### Files
 - `main.py` — entry point, app icon
 - `single_instance.py` — one window per user: later launches hand their PDFs to it
 - `viewer.py` — main window: tab host, toolbar, menus, sidebar, dark mode, navigation

@@ -16,7 +16,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-HANDLE_SIZE = 14.0
+HANDLE_SIZE = 14.0  # grab area
+HANDLE_DOT = 9.0  # the knob drawn inside it
 MIN_SIZE = 24.0
 
 
@@ -63,16 +64,17 @@ class SignatureItem(QGraphicsObject):
     # ----- geometry ----------------------------------------------------------
     def boundingRect(self) -> QRectF:
         # Pad for the handle and selection border.
-        return self._rect.adjusted(-2, -2, HANDLE_SIZE + 2, HANDLE_SIZE + 2)
+        return self._rect.adjusted(-2, -2, HANDLE_SIZE / 2 + 2, HANDLE_SIZE / 2 + 2)
 
     def content_scene_rect(self) -> QRectF:
         """The image rectangle (no handle padding) in scene coordinates."""
         return self.mapToScene(self._rect).boundingRect()
 
     def _handle_rect(self) -> QRectF:
+        # The grab area, centred on the bottom-right corner.
         return QRectF(
-            self._rect.right(),
-            self._rect.bottom(),
+            self._rect.right() - HANDLE_SIZE / 2,
+            self._rect.bottom() - HANDLE_SIZE / 2,
             HANDLE_SIZE,
             HANDLE_SIZE,
         )
@@ -87,14 +89,18 @@ class SignatureItem(QGraphicsObject):
         painter.drawPixmap(self._rect, self._pixmap, QRectF(self._pixmap.rect()))
 
         if self.isSelected():
-            pen = QPen(QColor(40, 120, 240), 1, Qt.DashLine)
+            accent = QColor("#2563EB")
+            pen = QPen(accent, 1)
+            pen.setCosmetic(True)
             painter.setPen(pen)
             painter.setBrush(Qt.NoBrush)
             painter.drawRect(self._rect)
 
-            painter.setPen(QPen(QColor(40, 120, 240), 1))
-            painter.setBrush(QColor(40, 120, 240, 180))
-            painter.drawRect(self._handle_rect())
+            # A small white knob, drawn smaller than the area that grabs it.
+            painter.setRenderHint(painter.RenderHint.Antialiasing, True)
+            painter.setPen(QPen(accent, 2))
+            painter.setBrush(QColor("#FFFFFF"))
+            painter.drawEllipse(self._handle_rect().center(), HANDLE_DOT / 2, HANDLE_DOT / 2)
 
     # ----- interaction -------------------------------------------------------
     def hoverMoveEvent(self, event) -> None:

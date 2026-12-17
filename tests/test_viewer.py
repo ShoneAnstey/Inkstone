@@ -7,8 +7,9 @@ import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QMenu, QMessageBox, QToolBar
+from PySide6.QtWidgets import QApplication, QInputDialog, QLineEdit, QMenu, QMessageBox, QToolBar
 
+import config
 import document_tab
 from viewer import MainWindow
 
@@ -70,6 +71,20 @@ def type_note(tab, text: str = "NOTE") -> None:
     tab._texts[-1].setPlainText(text)
 
 
+def password_answers(monkeypatch, *answers: str | None) -> list[str]:
+    prompts: list[str] = []
+    replies = iter(answers)
+
+    def fake(_parent, _title, prompt, echo):
+        assert echo == QLineEdit.EchoMode.Password
+        prompts.append(prompt)
+        reply = next(replies)
+        return reply or "", reply is not None
+
+    monkeypatch.setattr(QInputDialog, "getText", staticmethod(fake))
+    return prompts
+
+
 # ----- tabs ----------------------------------------------------------------------
 def test_each_pdf_opens_in_its_own_tab(window, tmp_path):
     a = make_pdf(str(tmp_path / "a.pdf"))
@@ -80,6 +95,45 @@ def test_each_pdf_opens_in_its_own_tab(window, tmp_path):
     # Re-opening an open file focuses its tab instead of adding another.
     window.open_path(a)
     assert window.tabs.count() == 2 and window.tabs.currentIndex() == 0
+
+
+def test_password_retry_opens_one_tab_and_reopening_requires_password(window, encrypted_pdf, monkeypatch):
+    path, user, _ = encrypted_pdf
+    errors = answer(monkeypatch, QMessageBox.Ok)
+    prompts = password_answers(monkeypatch, "wrong", user, None)
+    tab = open_tab(window, path)
+    assert len(prompts) == 2 and "protected.pdf" in prompts[0] and "Incorrect" in prompts[1]
+    assert tab.doc.search_page(0, "Protected") and window.sidebar._thumbs.count() == 2
+    window.open_path(path)
+    type_note(tab)
+    window.act_save.trigger()
+    assert len(prompts) == 2 and window.tabs.count() == 1 and not tab.modified
+    window.close_tab(0)
+    window.open_path(path)
+    assert len(prompts) == 3 and window.tabs.count() == 0 and not errors
+
+
+def test_cancel_skips_protected_file_without_adding_it_to_recents(window, encrypted_pdf, pdf, monkeypatch):
+    path, _, _ = encrypted_pdf
+    errors = answer(monkeypatch, QMessageBox.Ok)
+    prompts = password_answers(monkeypatch, None)
+    window.open_paths([path, pdf])
+    assert len(prompts) == 1 and not errors
+    assert window.tabs.count() == 1 and window.current_tab().path == pdf
+    assert path not in config.get_recent_files()
+
+
+def test_append_protected_file_uses_destination_protection(window, encrypted_pdf, pdf, monkeypatch):
+    path, user, _ = encrypted_pdf
+    errors = answer(monkeypatch, QMessageBox.Ok)
+    prompts = password_answers(monkeypatch, None, user)
+    tab = open_tab(window, pdf)
+    assert not tab.append_pdf(path) and not tab.modified
+    assert tab.append_pdf(path) and tab.modified
+    assert "without a password" in prompts[0] and not errors
+    assert tab.save(None) and "Protected page 2" in page_texts(pdf)[-1]
+    with fitz.open(path) as source:
+        assert source.is_encrypted
 
 
 # ----- save ----------------------------------------------------------------------

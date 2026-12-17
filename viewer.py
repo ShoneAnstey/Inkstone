@@ -31,7 +31,7 @@ from PySide6.QtWidgets import (
 )
 
 import config
-from document_tab import DocumentTab
+from document_tab import DocumentTab, PasswordCancelled
 from markdown_document import MARKDOWN_EXTENSIONS, MARKDOWN_GLOBS
 from sidebar import Sidebar
 from signature_processing import prepare_signature
@@ -48,22 +48,34 @@ OPENABLE_EXTENSIONS = (".pdf", *MARKDOWN_EXTENSIONS)
 # A compact dark theme for the app chrome. PDF pages keep their own (usually
 # white) background; only the surrounding UI is darkened.
 _DARK_STYLESHEET = """
-QWidget { background-color: #2b2b2b; color: #e0e0e0; }
-QMenuBar, QMenu { background-color: #2b2b2b; color: #e0e0e0; }
-QMenuBar::item:selected, QMenu::item:selected { background-color: #3d6ea5; }
-QToolBar { background-color: #333333; border: none; }
-QToolButton { background-color: transparent; color: #e0e0e0; padding: 4px; }
-QToolButton:hover { background-color: #3d6ea5; }
-QTabBar::tab { background: #333333; color: #cccccc; padding: 6px 12px; }
-QTabBar::tab:selected { background: #2b2b2b; color: #ffffff; }
-QTabWidget::pane { border: 1px solid #444444; }
-QListWidget, QTreeWidget { background-color: #232323; color: #e0e0e0; }
-QListWidget::item:selected, QTreeWidget::item:selected { background-color: #3d6ea5; }
-QLineEdit { background-color: #232323; color: #e0e0e0; border: 1px solid #555555; }
-QPushButton { background-color: #444444; color: #e0e0e0; padding: 4px 10px; }
-QPushButton:hover { background-color: #3d6ea5; }
-QStatusBar { background-color: #333333; color: #cccccc; }
-QGraphicsView { background-color: #1e1e1e; }
+QWidget { background-color: #24272D; color: #E6E9EE; }
+QMenuBar, QMenu { background-color: #24272D; color: #E6E9EE; }
+QMenuBar::item:selected, QMenu::item:selected { background-color: #2F5FB3; }
+QToolBar { background-color: #2B2F36; border: none; spacing: 2px; }
+QToolBar::separator { background: #3B414B; width: 1px; margin: 5px 6px; }
+QToolButton { background-color: transparent; color: #E6E9EE; padding: 4px 6px; border-radius: 4px; }
+QToolButton:hover { background-color: #373E49; }
+QToolButton:disabled { color: #6F7783; }
+QTabWidget::pane { border: none; border-top: 1px solid #3B414B; }
+QTabBar { background: #24272D; }
+QToolBar QLabel, QStatusBar QLabel { background: transparent; }
+QTabBar::tab { background: #24272D; color: #AAB3C0; padding: 6px 12px; border: none;
+               border-top: 2px solid transparent; margin-right: 2px; }
+QTabBar::tab:selected { background: #2B2F36; color: #FFFFFF; border-top: 2px solid #60A5FA; }
+QTabBar::tab:disabled { color: #5E6672; }
+QListWidget, QTreeWidget { background-color: #202329; color: #E6E9EE; border: none; }
+QTreeWidget::item:selected { background-color: #233B57; color: #FFFFFF; }
+QLineEdit { background-color: #202329; color: #E6E9EE; border: 1px solid #3B414B; border-radius: 4px; }
+QLineEdit:focus { border-color: #60A5FA; }
+QPushButton { background-color: #373E49; color: #E6E9EE; padding: 5px 12px; border-radius: 4px; }
+QPushButton:hover { background-color: #2F5FB3; }
+QStatusBar { background-color: #2B2F36; color: #AAB3C0; }
+QSplitter::handle { background: #3B414B; }
+QScrollBar:vertical { background: #24272D; width: 12px; }
+QScrollBar:horizontal { background: #24272D; height: 12px; }
+QScrollBar::handle { background: #4A515C; border-radius: 5px; min-height: 24px; min-width: 24px; margin: 2px; }
+QScrollBar::handle:hover { background: #5B6370; }
+QScrollBar::add-line, QScrollBar::sub-line { width: 0; height: 0; }
 """
 
 SIGNATURE_INSTRUCTIONS = (
@@ -591,7 +603,9 @@ class MainWindow(QMainWindow):
                 self.tabs.setCurrentIndex(i)
                 return
         try:
-            tab = DocumentTab(path)
+            tab = DocumentTab(path, dialog_parent=self)
+        except PasswordCancelled:
+            return
         except Exception as exc:  # noqa: BLE001 - surface any load error
             QMessageBox.critical(
                 self, "Open failed", f"Could not open {os.path.basename(path)}:\n{exc}"
@@ -794,7 +808,8 @@ class MainWindow(QMainWindow):
     def _update_status(self) -> None:
         tab = self.current_tab()
         if tab is not None:
-            self.status_label.setText(tab.status_text())
+            # Page and zoom already show in the bar at the bottom left.
+            self.status_label.setText("")
             self.setWindowTitle(f"Inkstone {version_string()} — {tab.title}")
         else:
             self.status_label.setText("No document")
@@ -872,6 +887,13 @@ class MainWindow(QMainWindow):
         if not isinstance(app, QApplication):
             return
         app.setStyleSheet(_DARK_STYLESHEET if dark else "")
+        for i in range(self.tabs.count()):
+            widget = self.tabs.widget(i)
+            if isinstance(widget, DocumentTab):
+                widget.apply_theme(dark)
+        self.sidebar.apply_theme(dark)
+        # The stock base line under the tabs is near-white; the dark sheet draws its own.
+        self.tabs.tabBar().setDrawBase(not dark)
 
     def closeEvent(self, event) -> None:
         # Offer to save each document that has unsaved changes.

@@ -11,11 +11,13 @@ from __future__ import annotations
 
 import time
 
-from PySide6.QtCore import QPoint, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QIcon, QPixmap
+from PySide6.QtCore import QPoint, QRect, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
+    QStyle,
+    QStyledItemDelegate,
     QTabWidget,
     QTreeWidget,
     QTreeWidgetItem,
@@ -26,6 +28,67 @@ THUMB_PX = 150
 # time, so opening a 500-page PDF shows its first page immediately instead of
 # waiting for 500 page renders. Each slice stops after this many milliseconds.
 THUMB_SLICE_MS = 12.0
+
+
+THUMB_PAD = 10  # space above each thumbnail
+THUMB_LABEL = 24  # height of the page number under it
+
+# (page edge, selection ring, selected background, number, selected number)
+_THUMB_COLORS = {
+    False: ("#CDD2D9", "#2563EB", "#E8F1FF", "#606B79", "#1D4ED8"),
+    True: ("#40454D", "#60A5FA", "#233B57", "#AAB3C0", "#FFFFFF"),
+}
+
+
+class ThumbnailDelegate(QStyledItemDelegate):
+    """Draws a page thumbnail centred, with its number underneath.
+
+    The current page gets an outline and a tinted row instead of the stock
+    selection, which paints a solid block and washes the page blue.
+    """
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.dark = False
+
+    def _pixmap(self, index) -> QPixmap:
+        icon = index.data(Qt.ItemDataRole.DecorationRole)
+        if isinstance(icon, QIcon):
+            return icon.pixmap(QSize(THUMB_PX, THUMB_PX))
+        return QPixmap()
+
+    def sizeHint(self, option, index) -> QSize:
+        pixmap = self._pixmap(index)
+        height = round(pixmap.height() / max(1.0, pixmap.devicePixelRatio())) if not pixmap.isNull() else THUMB_PX
+        return QSize(THUMB_PX + 2 * THUMB_PAD, height + THUMB_PAD + THUMB_LABEL)
+
+    def paint(self, painter: QPainter, option, index) -> None:
+        edge, ring, tint, number, number_selected = _THUMB_COLORS[self.dark]
+        selected = bool(option.state & QStyle.StateFlag.State_Selected)
+        painter.save()
+        if selected:
+            painter.fillRect(option.rect, QColor(tint))
+        pixmap = self._pixmap(index)
+        ratio = max(1.0, pixmap.devicePixelRatio()) if not pixmap.isNull() else 1.0
+        w = round(pixmap.width() / ratio) if not pixmap.isNull() else THUMB_PX
+        h = round(pixmap.height() / ratio) if not pixmap.isNull() else THUMB_PX
+        page = QRect(option.rect.center().x() - w // 2, option.rect.top() + THUMB_PAD, w, h)
+        if not pixmap.isNull():
+            painter.drawPixmap(page, pixmap)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        if selected:
+            painter.setPen(QPen(QColor(ring), 2))
+            painter.drawRect(page.adjusted(-1, -1, 1, 1))
+        else:
+            painter.setPen(QPen(QColor(edge), 1))
+            painter.drawRect(page.adjusted(0, 0, -1, -1))
+        font = painter.font()
+        font.setBold(selected)
+        painter.setFont(font)
+        painter.setPen(QColor(number_selected if selected else number))
+        label = QRect(option.rect.left(), page.bottom() + 1, option.rect.width(), THUMB_LABEL)
+        painter.drawText(label, Qt.AlignmentFlag.AlignCenter, str(index.data(Qt.ItemDataRole.DisplayRole) or ""))
+        painter.restore()
 
 
 class Sidebar(QTabWidget):
@@ -41,7 +104,9 @@ class Sidebar(QTabWidget):
 
         self._thumbs = QListWidget(self)
         self._thumbs.setIconSize(QSize(THUMB_PX, THUMB_PX))
-        self._thumbs.setSpacing(4)
+        self._thumbs.setSpacing(2)
+        self._thumb_delegate = ThumbnailDelegate(self._thumbs)
+        self._thumbs.setItemDelegate(self._thumb_delegate)
         self._thumbs.setUniformItemSizes(False)
         self._thumbs.itemClicked.connect(self._on_thumb_clicked)
         self.addTab(self._thumbs, "Pages")
@@ -64,6 +129,11 @@ class Sidebar(QTabWidget):
         self._thumb_timer = QTimer(self)
         self._thumb_timer.setInterval(0)
         self._thumb_timer.timeout.connect(self._render_thumb_slice)
+
+    def apply_theme(self, dark: bool) -> None:
+        """Recolour the thumbnail outlines for light or dark mode."""
+        self._thumb_delegate.dark = dark
+        self._thumbs.viewport().update()
 
     def clear(self) -> None:
         self._thumb_timer.stop()
