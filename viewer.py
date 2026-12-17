@@ -60,8 +60,8 @@ QTabWidget::pane { border: none; border-top: 1px solid #3B414B; }
 QTabBar { background: #24272D; }
 QToolBar QLabel, QStatusBar QLabel { background: transparent; }
 QTabBar::tab { background: #24272D; color: #AAB3C0; padding: 6px 12px; border: none;
-               border-top: 2px solid transparent; margin-right: 2px; }
-QTabBar::tab:selected { background: #2B2F36; color: #FFFFFF; border-top: 2px solid #60A5FA; }
+               border-bottom: 2px solid transparent; margin-right: 2px; }
+QTabBar::tab:selected { background: #2B2F36; color: #FFFFFF; border-bottom: 2px solid #60A5FA; }
 QTabBar::tab:disabled { color: #5E6672; }
 QListWidget, QTreeWidget { background-color: #202329; color: #E6E9EE; border: none; }
 QTreeWidget::item:selected { background-color: #233B57; color: #FFFFFF; }

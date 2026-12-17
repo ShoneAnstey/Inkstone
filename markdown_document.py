@@ -14,8 +14,34 @@ from __future__ import annotations
 
 import os
 
-from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QLocale, QMarginsF, QUrl
-from PySide6.QtGui import QFontDatabase, QPageLayout, QPageSize, QPdfWriter, QTextDocument
+from PySide6.QtCore import (
+    QBuffer,
+    QByteArray,
+    QIODevice,
+    QLocale,
+    QMarginsF,
+    QPointF,
+    QRectF,
+    Qt,
+    QUrl,
+)
+from PySide6.QtGui import (
+    QColor,
+    QFontDatabase,
+    QFontMetricsF,
+    QImage,
+    QPageLayout,
+    QPageSize,
+    QPainter,
+    QPainterPath,
+    QPdfWriter,
+    QPen,
+    QTextBlockFormat,
+    QTextCharFormat,
+    QTextCursor,
+    QTextDocument,
+    QTextImageFormat,
+)
 
 MARKDOWN_EXTENSIONS = (".md", ".markdown", ".mdown", ".mkd")
 MARKDOWN_GLOBS = " ".join(f"*{ext}" for ext in MARKDOWN_EXTENSIONS)
@@ -70,6 +96,95 @@ def _read_text(path: str) -> str:
         return raw.decode("cp1252", errors="replace")
 
 
+_TASK_BLUE = "#2563EB"
+_TASK_EDGE = "#6B7280"
+# Drawn large and scaled down by the PDF, so the box stays sharp when zoomed.
+_TASK_IMAGE_PX = 128
+
+
+def _task_box_image(checked: bool) -> QImage:
+    """A task-list checkbox picture.
+
+    Qt's own checkbox marker is a thin grey square with a cross, which reads as
+    "cancelled" and nearly vanishes at normal zoom.
+    """
+    side = float(_TASK_IMAGE_PX)
+    image = QImage(_TASK_IMAGE_PX, _TASK_IMAGE_PX, QImage.Format.Format_ARGB32_Premultiplied)
+    image.fill(Qt.GlobalColor.transparent)
+    stroke = side / 11.0
+    box = QRectF(0, 0, side, side).adjusted(stroke / 2, stroke / 2, -stroke / 2, -stroke / 2)
+    radius = side * 0.18
+    painter = QPainter(image)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    if checked:
+        painter.setPen(QPen(QColor(_TASK_BLUE), stroke))
+        painter.setBrush(QColor(_TASK_BLUE))
+        painter.drawRoundedRect(box, radius, radius)
+        tick = QPainterPath()
+        tick.moveTo(QPointF(box.left() + box.width() * 0.22, box.top() + box.height() * 0.54))
+        tick.lineTo(QPointF(box.left() + box.width() * 0.43, box.top() + box.height() * 0.74))
+        tick.lineTo(QPointF(box.left() + box.width() * 0.79, box.top() + box.height() * 0.29))
+        pen = QPen(QColor("#FFFFFF"), stroke * 1.6)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        painter.setPen(pen)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawPath(tick)
+    else:
+        painter.setPen(QPen(QColor(_TASK_EDGE), stroke))
+        painter.setBrush(QColor("#FFFFFF"))
+        painter.drawRoundedRect(box, radius, radius)
+    painter.end()
+    return image
+
+
+def _restyle_task_lists(document: QTextDocument) -> None:
+    """Replace Qt's checkbox markers with our own drawn boxes."""
+    size = QFontMetricsF(document.defaultFont()).capHeight() * 1.25
+    gap = size * 0.55
+    names = {}
+    for checked in (False, True):
+        names[checked] = f"inkstone-task-{'done' if checked else 'open'}"
+        document.addResource(
+            QTextDocument.ResourceType.ImageResource,
+            QUrl(names[checked]),
+            _task_box_image(checked),
+        )
+
+    tasks = []
+    block = document.begin()
+    while block.isValid():
+        marker = block.blockFormat().marker()
+        # Qt leaves the marker set on blocks that follow a task list; only
+        # real list items count.
+        if marker != QTextBlockFormat.MarkerType.NoMarker and block.textList() is not None:
+            tasks.append((block.position(), marker == QTextBlockFormat.MarkerType.Checked))
+        block = block.next()
+
+    # Back to front, so inserting a box does not shift the positions still to do.
+    for position, checked in reversed(tasks):
+        block = document.findBlock(position)
+        text_list = block.textList()
+        if text_list is not None:
+            # Out of the list so no bullet is drawn; Qt keeps the indent.
+            text_list.remove(block)
+        cursor = QTextCursor(document)
+        cursor.setPosition(position)
+        block_format = cursor.blockFormat()
+        block_format.setMarker(QTextBlockFormat.MarkerType.NoMarker)
+        # The box hangs to the left, where the bullet would be, so the text
+        # lines up with ordinary list items and wrapped lines stay aligned.
+        block_format.setTextIndent(-(size + gap))
+        cursor.setBlockFormat(block_format)
+        box_format = QTextImageFormat()
+        box_format.setName(names[checked])
+        box_format.setWidth(size)
+        box_format.setHeight(size)
+        box_format.setVerticalAlignment(QTextCharFormat.VerticalAlignment.AlignBaseline)
+        cursor.insertImage(box_format)
+        cursor.insertText("\u2002", QTextCharFormat())
+
+
 def markdown_to_pdf_bytes(text: str, base_dir: str | None = None, title: str = "") -> bytes:
     """Lay ``text`` (Markdown) out on pages and return the resulting PDF."""
     document = QTextDocument()
@@ -80,6 +195,7 @@ def markdown_to_pdf_bytes(text: str, base_dir: str | None = None, title: str = "
         # Trailing separator so relative image paths resolve inside the folder.
         document.setBaseUrl(QUrl.fromLocalFile(os.path.join(base_dir, "")))
     document.setMarkdown(text, QTextDocument.MarkdownFeature.MarkdownDialectGitHub)
+    _restyle_task_lists(document)
 
     data = QByteArray()
     buffer = QBuffer(data)

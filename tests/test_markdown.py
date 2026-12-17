@@ -50,6 +50,24 @@ def test_markdown_renders_to_searchable_pdf_text():
     assert "**" not in text and "|---" not in text
 
 
+def test_task_lists_get_one_drawn_box_per_item():
+    text = "- [x] done item\n- [ ] open item\n- plain item\n\n> a quote\n\n```\ncode\n```\n"
+    with fitz.open(stream=markdown_to_pdf_bytes(text), filetype="pdf") as doc:
+        page = doc[0]
+        boxes = page.get_images()
+        words = page.get_text()
+    # Two task items, two different pictures; the quote and code get none.
+    assert len(boxes) == 2
+    assert len(page_image_rects(markdown_to_pdf_bytes(text))) == 2
+    for expected in ("done item", "open item", "plain item", "a quote", "code"):
+        assert expected in words
+
+
+def page_image_rects(pdf_bytes: bytes) -> list:
+    with fitz.open(stream=pdf_bytes, filetype="pdf") as doc:
+        return [info["bbox"] for info in doc[0].get_image_info()]
+
+
 def test_links_stay_clickable():
     with fitz.open(stream=markdown_to_pdf_bytes(SAMPLE), filetype="pdf") as doc:
         uris = [link.get("uri") for link in doc[0].get_links()]
@@ -213,7 +231,8 @@ def test_closing_an_unsaved_markdown_tab_can_cancel(window, tmp_path, monkeypatc
     tab = open_tab(window, md)
     assert tab.add_text()
     monkeypatch.setattr(
-        document_tab.QMessageBox, "warning",
+        document_tab.QMessageBox,
+        "warning",
         staticmethod(lambda *_a, **_k: QMessageBox.StandardButton.Save),
     )
     choose_save_target(monkeypatch, None)  # Save chosen, then the dialog is cancelled
