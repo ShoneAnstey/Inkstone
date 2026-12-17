@@ -261,7 +261,13 @@ def layer_4_dependencies() -> bool:
         _warn("pip-audit not found — skipping")
         return True
 
-    result = _run([_tool_path("pip-audit"), "--format", "json"], timeout=120)
+    # Audit the project's own staged requirements files. With no -r, pip-audit
+    # audits the environment the gate itself runs in, which is not this project.
+    cmd = [_tool_path("pip-audit"), "--format", "json"]
+    for f in staged:
+        if f.startswith("requirements") and f.endswith(".txt"):
+            cmd += ["-r", str(ROOT / f)]
+    result = _run(cmd, timeout=300)
     if result.returncode == 0:
         _pass()
         return True
